@@ -20,6 +20,11 @@ const UserSchema = new Schema(
     knownConditions: { type: [String], default: [] },
     allergies: { type: [String], default: [] },
 
+    emergencyContactName: { type: String, default: "", trim: true, maxlength: 120 },
+    emergencyContactPhone: { type: String, default: "", trim: true, maxlength: 30 },
+    healthCardEnabled: { type: Boolean, default: false },
+    healthCardToken: { type: String, unique: true, sparse: true, index: true }
+
     savedHospitals: { type: [String], default: [] },
     savedPharmacies: { type: [Schema.Types.ObjectId], default: [] },
     savedPosts: { type: [Schema.Types.ObjectId], default: [] },

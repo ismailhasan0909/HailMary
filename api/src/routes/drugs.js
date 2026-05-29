@@ -5,15 +5,47 @@ const ActivityLog = require("../models/ActivityLog");
 const DrugAlert = require("../models/DrugAlert");
 const { aiQuotaRequired } = require("../middleware/aiQuota");
 const { aiGenerateText } = require("../lib/ai");
+const {
+  notifyAlertsForDrug,
+  enrichAlertsWithMatches,
+  notifyUserForAlert,
+  findInventoryForAlert
+} = require("../lib/drugAlertNotify");
 
 const router = express.Router();
 
-async function requirePharmacyOwner(req, res, next) {
-  const pharmacy = await Pharmacy.findOne({ ownerUserId: req.user._id });
-  if (!pharmacy) return res.status(403).json({ error: "You must register as a Pharmacy Partner first" });
-  req.pharmacy = pharmacy;
-  next();
+function escapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+// Build a case-insensitive "matches any of name/generic/brand" filter.
+// Uses regex instead of $text so it works without a text index (avoids
+// cold-start "text index required" failures) and supports partial matches.
+function drugNameOrFilter(q) {
+  const rx = { $regex: escapeRegex(String(q).trim()), $options: "i" };
+  return [{ drugName: rx }, { genericName: rx }, { brandName: rx }];
+}
+
+async function requirePharmacyOwner(req, res, next) {
+  try {
+    const pharmacy = await Pharmacy.findOne({ ownerUserId: req.user._id });
+    if (!pharmacy) return res.status(403).json({ error: "You must register as a Pharmacy Partner first" });
+    req.pharmacy = pharmacy;
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+// List the logged-in pharmacy owner's own inventory.
+router.get("/mine", requirePharmacyOwner, async (req, res, next) => {
+  try {
+    const drugs = await Drug.find({ pharmacyId: req.pharmacy._id }).sort({ updatedAt: -1 }).limit(500).lean();
+    res.json({ pharmacy: req.pharmacy, drugs });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.post("/", requirePharmacyOwner, async (req, res, next) => {
   try {
@@ -33,6 +65,7 @@ router.post("/", requirePharmacyOwner, async (req, res, next) => {
     });
 
     await ActivityLog.create({ actorUserId: req.user._id, action: "drug.add", entityType: "Drug", entityId: drug._id });
+    if (drug.quantityAvailable > 0) notifyAlertsForDrug(drug).catch(() => {});
     res.json({ drug });
   } catch (err) {
     next(err);
@@ -51,6 +84,7 @@ router.patch("/:id", requirePharmacyOwner, async (req, res, next) => {
     drug.lastUpdatedAt = new Date();
     await drug.save();
     await ActivityLog.create({ actorUserId: req.user._id, action: "drug.update", entityType: "Drug", entityId: drug._id });
+    if (drug.quantityAvailable > 0) notifyAlertsForDrug(drug).catch(() => {});
     res.json({ drug });
   } catch (err) {
     next(err);
@@ -73,7 +107,7 @@ router.get("/search", async (req, res, next) => {
   try {
     const { q, district, min, max, inStock, category } = req.query;
     const drugFilter = {};
-    if (q) drugFilter.$text = { $search: String(q) };
+    if (q && String(q).trim()) drugFilter.$or = drugNameOrFilter(q);
     if (category) drugFilter.category = String(category);
     if (min || max) {
       drugFilter.pricePerUnitBDT = {};
@@ -105,11 +139,13 @@ router.get("/search", async (req, res, next) => {
   }
 });
 
-// Out-of-stock notification system (MVP): users can save alerts; actual push/email can be added later.
+// Stock alerts: saved queries + in-app match status + optional email when SMTP is configured.
 router.get("/alerts", async (req, res, next) => {
   try {
     const alerts = await DrugAlert.find({ userId: req.user._id, active: true }).sort({ createdAt: -1 }).limit(50).lean();
-    res.json({ alerts });
+    const enriched = await enrichAlertsWithMatches(alerts);
+    const emailConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+    res.json({ alerts: enriched, emailConfigured });
   } catch (err) {
     next(err);
   }
@@ -121,7 +157,36 @@ router.post("/alerts", async (req, res, next) => {
     if (!drugQuery) return res.status(400).json({ error: "drugQuery required" });
     const alert = await DrugAlert.create({ userId: req.user._id, drugQuery, district: district || "" });
     await ActivityLog.create({ actorUserId: req.user._id, action: "drug.alert_create", entityType: "DrugAlert", entityId: alert._id });
-    res.json({ alert });
+
+    const matches = await findInventoryForAlert(alert);
+    let emailed = false;
+    if (matches.length) {
+      const result = await notifyUserForAlert(alert, matches);
+      emailed = result.emailed;
+    }
+
+    const enriched = (await enrichAlertsWithMatches([alert.toObject()]))[0];
+    res.json({ alert: enriched, emailed });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/alerts/check", async (req, res, next) => {
+  try {
+    const alerts = await DrugAlert.find({ userId: req.user._id, active: true }).sort({ createdAt: -1 }).limit(50);
+    let emailedCount = 0;
+    for (const alert of alerts) {
+      const matches = await findInventoryForAlert(alert);
+      if (matches.length) {
+        const { emailed } = await notifyUserForAlert(alert, matches);
+        if (emailed) emailedCount += 1;
+      }
+    }
+    const enriched = await enrichAlertsWithMatches(
+      alerts.map((a) => a.toObject())
+    );
+    res.json({ alerts: enriched, emailedCount });
   } catch (err) {
     next(err);
   }
@@ -143,7 +208,7 @@ router.post("/ai/cheapest", aiQuotaRequired, async (req, res, next) => {
     if (!drugName) return res.status(400).json({ error: "drugName required" });
 
     const matches = await Drug.aggregate([
-      { $match: { $text: { $search: String(drugName) } } },
+      { $match: { $or: drugNameOrFilter(drugName) } },
       {
         $lookup: {
           from: "pharmacies",

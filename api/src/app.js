@@ -23,6 +23,8 @@ const publicRoutes = require("./routes/public");
 const webscanRoutes = require("./routes/webscan");
 const doctorRoutes = require("./routes/doctors");
 const doctorChatRoutes = require("./routes/doctorChats");
+const safetyRoutes = require("./routes/safety");
+const bloodDonorRoutes = require("./routes/bloodDonors");
 
 const app = express();
 
@@ -61,6 +63,8 @@ app.use("/api/pharmacies", authRequired, pharmacyRoutes);
 app.use("/api/drugs", authRequired, drugRoutes);
 app.use("/api/pets", authRequired, petRoutes);
 app.use("/api/nutrition", authRequired, nutritionRoutes);
+app.use("/api/safety", authRequired, safetyRoutes);
+app.use("/api/blood-donors", authRequired, bloodDonorRoutes);
 app.use("/api/webscan", authRequired, webscanRoutes);
 app.use("/api/doctors", authRequired, doctorRoutes);
 app.use("/api/doctor-chats", authRequired, doctorChatRoutes);

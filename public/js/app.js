@@ -62,6 +62,17 @@ function navTo(path) {
   location.hash = `#${path}`;
 }
 
+function postLoginRedirect() {
+  if (!state.user) return navTo("/login");
+  if (state.user.role === "doctor") return navTo("/doctor");
+  if (isAdmin()) return navTo("/admin");
+  return navTo("/my");
+}
+
+function isIndividualUser() {
+  return state.user && state.user.role === "user" && !isAdmin();
+}
+
 function requireAuth() {
   if (!state.user) {
     navTo("/login");
@@ -121,7 +132,7 @@ function viewHome() {
           <div class="stat"><div class="stat__num">${s.hospitalsListed}</div><div class="stat__label">Hospitals listed</div></div>
           <div class="stat"><div class="stat__num">${s.usersHelped}</div><div class="stat__label">Users helped</div></div>
           <div class="stat"><div class="stat__num">${s.postsShared}</div><div class="stat__label">Posts shared</div></div>
-          <div class="stat"><div class="stat__num">6</div><div class="stat__label">Sections</div></div>
+          <div class="stat"><div class="stat__num">8</div><div class="stat__label">Sections</div></div>
         </div>
       </div>
       <div class="card">
@@ -141,6 +152,8 @@ function viewHome() {
       ${featureCard("/community", t("community_feed"), "Share real costs and recovery tips. AI finds similar experiences.")}
       ${featureCard("/consult", t("ai_doctor"), "Chat like WhatsApp. Save history and share summary with a doctor.")}
       ${featureCard("/pharmacy", t("pharmacy"), "Compare drug prices across approved pharmacies. AI suggests generics.")}
+      ${featureCard("/safety", t("med_safety"), t("med_safety_desc"))}
+      ${featureCard("/blood", t("blood_donors"), t("blood_donors_desc"))}
       ${featureCard("/pet", t("pet"), "Pet care advisor + adoption board with AI matching.")}
       ${featureCard("/nutrition", t("nutrition"), "Affordable Bangladeshi meal plans tailored to condition & budget.")}
     </section>
@@ -161,9 +174,15 @@ function featureCard(path, title, desc) {
 
 function viewLogin() {
   const googleEnabled = Boolean(window.SHUSHTHOAI_CONFIG.googleClientId);
+  const accountType = sessionStorage.getItem("accountType") || "individual";
   return `
     <div class="card">
       <h2 style="margin:0 0 10px">${t("login")}</h2>
+      <div class="row" style="gap:8px;margin-bottom:12px">
+        <button type="button" class="btn ${accountType === "individual" ? "btn--primary" : "btn--ghost"}" id="loginTypeIndividual">${t("account_individual")}</button>
+        <button type="button" class="btn ${accountType === "partner" ? "btn--primary" : "btn--ghost"}" id="loginTypePartner">${t("account_partner")}</button>
+      </div>
+      <p class="help" id="loginTypeHelp">${accountType === "partner" ? t("login_partner_help") : t("login_individual_help")}</p>
       <div class="label">${t("email")}</div>
       <input class="input" id="loginEmail" type="email" placeholder="name@example.com" />
       <div class="label">${t("password")}</div>
@@ -180,9 +199,15 @@ function viewLogin() {
 }
 
 function viewRegister() {
+  const accountType = sessionStorage.getItem("accountType") || "individual";
   return `
     <div class="card">
       <h2 style="margin:0 0 10px">${t("register")}</h2>
+      <div class="row" style="gap:8px;margin-bottom:12px">
+        <button type="button" class="btn ${accountType === "individual" ? "btn--primary" : "btn--ghost"}" id="regTypeIndividual">${t("account_individual")}</button>
+        <button type="button" class="btn ${accountType === "partner" ? "btn--primary" : "btn--ghost"}" id="regTypePartner">${t("account_partner")}</button>
+      </div>
+      <p class="help" id="regTypeHelp">${accountType === "partner" ? t("login_partner_help") : t("login_individual_help")}</p>
       <div class="grid" style="grid-template-columns:1fr; margin-top:0">
         <div>
           <div class="label">${t("full_name")}</div>
@@ -280,7 +305,7 @@ function viewHospital() {
 
     <div class="card" style="margin-top:12px">
       <h3 style="margin:0 0 10px">AI Budget Recommender</h3>
-      <div class="help">Login required. (AI works when OPENROUTER_API_KEY or GEMINI_API_KEY is configured.)</div>
+      <div class="help">Login required. (AI works when GROQ_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY is configured on the server.)</div>
       <div class="label">Tests needed (comma separated)</div>
       <input class="input" id="aiTests" placeholder="CBC, Thyroid, Blood Sugar" />
       <div class="row">
@@ -544,11 +569,11 @@ function viewPharmacy() {
       </div>
       <div id="dResults" style="margin-top:12px"></div>
       <div class="card" style="margin-top:12px;background:#ffffff">
-        <div class="row" style="justify-content:space-between">
-          <b>Out-of-stock alerts</b>
-          <span class="pill">MVP</span>
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <b>Stock alerts</b>
+          <button class="btn btn--ghost" id="alertCheckBtn" type="button">Check now</button>
         </div>
-        <div class="help">Save a drug query to check later (notification sending can be added next).</div>
+        <div class="help" id="alertHelp">Save a drug name — we show matches when in stock and email you if SMTP is configured on the server.</div>
         <div class="row" style="margin-top:10px">
           <input class="input" id="alertQuery" placeholder="e.g., Napa, Metformin, Cefixime" style="flex:1" />
           <button class="btn btn--ghost" id="alertAddBtn" type="button">Save alert</button>
@@ -742,6 +767,169 @@ function viewNutrition() {
       </div>
       <div id="nOut" style="white-space:pre-wrap;margin-top:10px"></div>
     </div>
+  `;
+}
+
+function viewMyHealth() {
+  if (!requireAuth()) return "";
+  const u = state.user || {};
+  const tiles = [
+    { path: "/blood?tab=register", title: t("register_as_donor"), desc: "List yourself as a blood donor in your district.", accent: true },
+    { path: "/blood", title: t("blood_donors"), desc: "Search donors when someone needs blood urgently." },
+    { path: "/consult", title: t("ai_doctor"), desc: "Chat with AI about symptoms (not a real diagnosis)." },
+    { path: "/safety", title: t("med_safety"), desc: "Medicine interactions + emergency health card with QR." },
+    { path: "/pharmacy", title: t("pharmacy"), desc: "Compare medicine prices near you." },
+    { path: "/hospital", title: t("hospital_finder"), desc: "Hospital test & treatment prices." },
+    { path: "/nutrition", title: t("nutrition"), desc: "Affordable meal plan for your budget." },
+    { path: "/profile", title: "Profile", desc: "Update phone, district, allergies, blood group." }
+  ];
+  return `
+    <div class="card">
+      <h2 style="margin:0 0 6px">${t("my_health")}</h2>
+      <p class="help">${t("my_health_sub")}</p>
+      <p style="margin-top:10px">Hello, <b>${escapeHtml(u.fullName)}</b> <span class="pill">${escapeHtml(u.district || "")}</span></p>
+    </div>
+    <div class="card" style="margin-top:12px" id="myDonorStatus">
+      <div class="help">Loading your blood donor status…</div>
+    </div>
+    <section class="grid" style="margin-top:12px">
+      ${tiles
+        .map(
+          (x) => `
+        <div class="card" style="${x.accent ? "border:2px solid var(--primary)" : ""}">
+          <div class="card__title">${escapeHtml(x.title)}</div>
+          <p class="card__muted">${escapeHtml(x.desc)}</p>
+          <button class="btn btn--primary" data-go="${x.path}" type="button" style="margin-top:10px">Open</button>
+        </div>`
+        )
+        .join("")}
+    </section>
+  `;
+}
+
+function viewSafety() {
+  if (!requireAuth()) return "";
+  const u = state.user || {};
+  return `
+    <div class="card">
+      <h2 style="margin:0 0 6px">${t("med_safety")}</h2>
+      <p class="help">${t("med_safety_desc")}</p>
+      <div class="pill" style="margin-top:10px;border-color:#fecaca;color:#991b1b">
+        Emergency: <b>999</b> • DGDA <b>16000</b> • National Health <b>16263</b>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h3 style="margin:0 0 10px">${t("interaction_checker")}</h3>
+      <p class="help">Add 2+ medicines you take together (brand or generic). Uses your profile allergies & conditions automatically.</p>
+      <div class="row">
+        <input class="input" id="medInput" placeholder="e.g., Napa, Metformin, Seclo" style="flex:1" />
+        <button class="btn btn--ghost" id="medAddBtn" type="button">Add</button>
+      </div>
+      <div id="medChips" class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn btn--blue" id="medCheckBtn" type="button">Check interactions (AI)</button>
+        <div id="medCheckSpin" class="spinner hidden"></div>
+      </div>
+      <div id="medCheckOut" style="white-space:pre-wrap;margin-top:10px"></div>
+      <p class="help">${t("ai_disclaimer")}</p>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h3 style="margin:0 0 10px">${t("emergency_health_card")}</h3>
+      <p class="help">For accidents or emergencies — doctors can scan QR to see blood group, allergies, and emergency contact (no login required).</p>
+      <div class="row">
+        <div style="flex:1"><div class="label">Blood group</div><input class="input" id="hcBlood" value="${escapeHtml(u.bloodGroup || "")}" placeholder="O+"/></div>
+        <div style="flex:1"><div class="label">Emergency contact name</div><input class="input" id="hcEmName" value="${escapeHtml(u.emergencyContactName || "")}"/></div>
+        <div style="flex:1"><div class="label">Emergency contact phone</div><input class="input" id="hcEmPhone" value="${escapeHtml(u.emergencyContactPhone || "")}"/></div>
+      </div>
+      <div class="label">Allergies (comma separated)</div>
+      <input class="input" id="hcAllergies" value="${escapeHtml((u.allergies || []).join(", "))}"/>
+      <div class="label">Known conditions</div>
+      <input class="input" id="hcConditions" value="${escapeHtml((u.knownConditions || []).join(", "))}"/>
+      <div class="row" style="margin-top:12px">
+        <button class="btn btn--primary" id="hcSaveBtn" type="button">Save card</button>
+        <button class="btn btn--blue" id="hcShareBtn" type="button">Enable share link</button>
+        <button class="btn btn--ghost hidden" id="hcDisableShareBtn" type="button">Disable sharing</button>
+      </div>
+      <div id="hcShareBox" style="margin-top:12px"></div>
+      <div id="hcPreview" class="health-card-preview" style="margin-top:12px"></div>
+    </div>
+  `;
+}
+
+function viewBlood() {
+  if (!requireAuth()) return "";
+  const u = state.user || {};
+  const groups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+  const tab = route().query.tab === "register" ? "register" : "find";
+  return `
+    <div class="card">
+      <h2 style="margin:0 0 6px">${t("blood_donors")}</h2>
+      <p class="help">${t("blood_donors_desc")}</p>
+      <div class="pill" style="margin-top:10px;border-color:#fecaca;color:#991b1b">
+        Life-threatening emergency? Call <b>999</b> first. Use hospital blood banks for transfusions.
+      </div>
+      <div class="row" style="margin-top:14px;gap:8px">
+        <button type="button" class="btn ${tab === "find" ? "btn--primary" : "btn--ghost"}" id="bdTabFind">${t("donor_tab_find")}</button>
+        <button type="button" class="btn ${tab === "register" ? "btn--primary" : "btn--ghost"}" id="bdTabRegister">${t("donor_tab_register")}</button>
+        <a class="btn btn--ghost" href="/#/my" data-link>${t("my_health")}</a>
+      </div>
+    </div>
+
+    <div id="bdPanelFind" class="${tab === "find" ? "" : "hidden"}">
+    <div class="card" style="margin-top:12px">
+      <h3 style="margin:0 0 10px">${t("donor_tab_find")}</h3>
+      <div class="row">
+        <div style="flex:1">
+          <div class="label">Blood group needed</div>
+          <select id="bdNeedGroup">${groups.map((g) => `<option value="${g}">${g}</option>`).join("")}</select>
+        </div>
+        <div style="flex:1">
+          <div class="label">${t("district")}</div>
+          <select id="bdNeedDistrict">${districtOptions(u.district || "Dhaka")}</select>
+        </div>
+        <button class="btn btn--primary" id="bdSearchBtn" type="button">Search</button>
+      </div>
+      <div id="bdCompat" class="help" style="margin-top:10px"></div>
+      <div id="bdResults" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px;background:#ffffff">
+      <h3 style="margin:0 0 10px">Urgent blood guide (AI)</h3>
+      <p class="help">Step-by-step help for families — compatible groups, hospital tips, and listed donors.</p>
+      <div class="row">
+        <div style="flex:1"><div class="label">Blood group</div><select id="bdAiGroup">${groups.map((g) => `<option value="${g}">${g}</option>`).join("")}</select></div>
+        <div style="flex:1"><div class="label">${t("district")}</div><select id="bdAiDistrict">${districtOptions(u.district || "Dhaka")}</select></div>
+      </div>
+      <div class="row">
+        <input class="input" id="bdAiAge" placeholder="Patient age (optional)" style="flex:1" />
+        <input class="input" id="bdAiUnits" placeholder="Units needed (optional)" style="flex:1" />
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn btn--blue" id="bdAiBtn" type="button">Get urgent guide</button>
+        <div id="bdAiSpin" class="spinner hidden"></div>
+      </div>
+      <div id="bdAiOut" style="white-space:pre-wrap;margin-top:10px"></div>
+    </div>
+    </div>
+
+    <div id="bdPanelRegister" class="${tab === "register" ? "" : "hidden"}">
+    <div class="card" style="margin-top:12px;border:2px solid var(--primary)">
+      <h3 style="margin:0 0 10px">${t("register_as_donor")}</h3>
+      <p class="help">Fill the form below. Families in your district can call you when they need your blood group.</p>
+      <div id="bdMyListing"></div>
+    </div>
+    </div>
+  `;
+}
+
+function viewEmergencyCardPublic(token) {
+  return `
+    <div class="card health-card-preview" id="publicCardWrap">
+      <div class="help">Loading emergency card…</div>
+    </div>
+    <p class="help" style="text-align:center;margin-top:12px">ShushthoAI — ${t("tagline")}</p>
   `;
 }
 
@@ -1004,6 +1192,31 @@ async function render() {
     bindNutrition();
     return;
   }
+  if (path === "/my") {
+    elApp.innerHTML = viewMyHealth();
+    bindCommon();
+    bindMyHealth();
+    return;
+  }
+  if (path === "/safety") {
+    elApp.innerHTML = viewSafety();
+    bindCommon();
+    bindSafety();
+    return;
+  }
+  if (path === "/blood") {
+    elApp.innerHTML = viewBlood();
+    bindCommon();
+    bindBlood();
+    return;
+  }
+  if (path.startsWith("/emergency-card/")) {
+    const token = path.slice("/emergency-card/".length).split("/")[0];
+    elApp.innerHTML = viewEmergencyCardPublic(token);
+    bindCommon();
+    bindEmergencyCardPublic(token);
+    return;
+  }
   if (path === "/profile") {
     elApp.innerHTML = viewProfile();
     bindCommon();
@@ -1024,14 +1237,36 @@ async function render() {
 function bindCommon() {
   document.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => navTo(b.getAttribute("data-go"))));
   const cta = document.getElementById("ctaStart");
-  if (cta) cta.onclick = () => (state.user ? navTo("/hospital") : navTo("/login"));
+  if (cta) cta.onclick = () => (state.user ? postLoginRedirect() : navTo("/login"));
 }
 
 function bindHome() {
   // noop
 }
 
+function setAccountType(type) {
+  sessionStorage.setItem("accountType", type);
+  const loginHelp = document.getElementById("loginTypeHelp");
+  const regHelp = document.getElementById("regTypeHelp");
+  const msg = type === "partner" ? t("login_partner_help") : t("login_individual_help");
+  if (loginHelp) loginHelp.textContent = msg;
+  if (regHelp) regHelp.textContent = msg;
+  ["loginTypeIndividual", "regTypeIndividual"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.className = `btn ${type === "individual" ? "btn--primary" : "btn--ghost"}`;
+  });
+  ["loginTypePartner", "regTypePartner"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.className = `btn ${type === "partner" ? "btn--primary" : "btn--ghost"}`;
+  });
+}
+
 function bindLogin() {
+  const li = document.getElementById("loginTypeIndividual");
+  const lp = document.getElementById("loginTypePartner");
+  if (li) li.onclick = () => setAccountType("individual");
+  if (lp) lp.onclick = () => setAccountType("partner");
+
   document.getElementById("loginBtn").onclick = async () => {
     const email = document.getElementById("loginEmail").value.trim();
     const password = document.getElementById("loginPassword").value;
@@ -1040,7 +1275,9 @@ function bindLogin() {
       state.user = r.user;
       syncAuthUi();
       toast("Logged in");
-      navTo("/hospital");
+      const isPartner = sessionStorage.getItem("accountType") === "partner";
+      if (isPartner && state.user.role === "user") navTo("/pharmacy");
+      else postLoginRedirect();
     }
   };
   document.getElementById("toRegisterBtn").onclick = () => navTo("/register");
@@ -1074,7 +1311,7 @@ function bindLogin() {
           state.user = r.user;
           syncAuthUi();
           toast("Logged in with Google");
-          navTo("/profile");
+          postLoginRedirect();
         }
       }
     });
@@ -1083,6 +1320,11 @@ function bindLogin() {
 }
 
 function bindRegister() {
+  const ri = document.getElementById("regTypeIndividual");
+  const rp = document.getElementById("regTypePartner");
+  if (ri) ri.onclick = () => setAccountType("individual");
+  if (rp) rp.onclick = () => setAccountType("partner");
+
   const meter = document.getElementById("pwMeter");
   const pw = document.getElementById("regPassword");
   pw.oninput = () => {
@@ -1106,7 +1348,9 @@ function bindRegister() {
       state.user = r.user;
       syncAuthUi();
       toast("Registered");
-      navTo("/profile");
+      const isPartner = sessionStorage.getItem("accountType") === "partner";
+      if (isPartner) navTo("/pharmacy");
+      else navTo("/my");
     }
   };
   document.getElementById("backLoginBtn").onclick = () => navTo("/login");
@@ -1722,21 +1966,59 @@ function bindPharmacy() {
     if (r?.text) out.textContent = r.text;
   };
 
+  const renderAlertRow = (a) => {
+    const stockBadge = a.inStock
+      ? `<span class="pill" style="border-color:#bbf7d0;color:#166534">In stock</span>`
+      : `<span class="pill" style="border-color:#fecaca;color:#991b1b">Not in stock</span>`;
+    const matchLines = (a.matches || [])
+      .slice(0, 3)
+      .map(
+        (m) =>
+          `<div class="help">→ ${escapeHtml(m.drugName)} at ${escapeHtml(m.pharmacyName || "Pharmacy")} (${formatBDT(m.pricePerUnitBDT)})</div>`
+      )
+      .join("");
+    return `<div class="card" style="margin-top:8px;padding:10px">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <span><b>${escapeHtml(a.drugQuery)}</b> ${a.district ? "• " + escapeHtml(a.district) : ""} ${stockBadge}</span>
+        <button class="btn btn--ghost" data-delalert="${a._id}" type="button">Remove</button>
+      </div>
+      ${matchLines}
+    </div>`;
+  };
+
   const loadAlerts = async () => {
     const r = await safeApi(() => apiFetch("/drugs/alerts"));
     if (!r) return;
+    const help = document.getElementById("alertHelp");
+    if (help) {
+      help.textContent = r.emailConfigured
+        ? "Matches shown below. Email sent once when a medicine becomes available."
+        : "Matches shown below. Configure SMTP on the server to enable email alerts.";
+    }
     const list = document.getElementById("alertList");
     list.innerHTML =
       (r.alerts || []).length === 0
         ? `<div class="help">No alerts yet.</div>`
-        : (r.alerts || [])
-            .map(
-              (a) => `<div class="pill" style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
-                <span>${escapeHtml(a.drugQuery)} ${a.district ? "• " + escapeHtml(a.district) : ""}</span>
-                <button class="btn btn--ghost" data-delalert="${a._id}" type="button">Remove</button>
-              </div>`
-            )
-            .join("");
+        : (r.alerts || []).map(renderAlertRow).join("");
+    document.querySelectorAll("[data-delalert]").forEach((b) => {
+      b.onclick = async () => {
+        const id = b.getAttribute("data-delalert");
+        const rr = await safeApi(() => apiFetch(`/drugs/alerts/${id}`, { method: "DELETE" }));
+        if (rr?.ok) loadAlerts();
+      };
+    });
+  };
+
+  document.getElementById("alertCheckBtn").onclick = async () => {
+    const r = await safeApi(() => apiFetch("/drugs/alerts/check", { method: "POST", body: {} }));
+    if (!r) return;
+    if (r.emailedCount > 0) toast(`Checked alerts — ${r.emailedCount} email(s) sent`);
+    else toast("Alerts updated");
+    const list = document.getElementById("alertList");
+    list.innerHTML =
+      (r.alerts || []).length === 0
+        ? `<div class="help">No alerts yet.</div>`
+        : (r.alerts || []).map(renderAlertRow).join("");
     document.querySelectorAll("[data-delalert]").forEach((b) => {
       b.onclick = async () => {
         const id = b.getAttribute("data-delalert");
@@ -1752,7 +2034,7 @@ function bindPharmacy() {
     if (!drugQuery) return toast("Type a drug name first");
     const r = await safeApi(() => apiFetch("/drugs/alerts", { method: "POST", body: { drugQuery, district } }));
     if (r?.alert) {
-      toast("Alert saved");
+      toast(r.alert.inStock ? (r.emailed ? "Alert saved — in stock, email sent" : "Alert saved — already in stock") : "Alert saved");
       document.getElementById("alertQuery").value = "";
       loadAlerts();
     }
@@ -1793,13 +2075,135 @@ function bindPharmacy() {
       return;
     }
 
+    const DRUG_CATEGORIES = ["Antibiotic", "Diabetes", "Heart", "Painkiller", "Vitamin", "Maternal", "Child", "Skin", "Eye", "Other"];
     box.innerHTML = `
       <div class="row" style="justify-content:space-between">
         <div><b>${escapeHtml(r.pharmacy.shopName)}</b> <span class="pill">${escapeHtml(r.pharmacy.district)}</span></div>
         <div class="pill">${r.pharmacy.approved ? "Approved" : "Pending approval"}</div>
       </div>
-      <p class="help">Add your drug inventory from your profile (API available). Admin must approve your pharmacy before public listing.</p>
+      ${r.pharmacy.approved ? "" : `<p class="help">Your pharmacy is pending admin approval. Your inventory won't appear in public search until approved.</p>`}
+      <div class="card" style="margin-top:12px;background:#ffffff">
+        <b>Add / update inventory</b>
+        <div class="row" style="margin-top:8px">
+          <div style="flex:1"><div class="label">Drug name</div><input class="input" id="invName" placeholder="Napa 500mg"/></div>
+          <div style="flex:1"><div class="label">Category</div><select id="invCategory">${DRUG_CATEGORIES.map(
+            (c) => `<option value="${c}">${c}</option>`
+          ).join("")}</select></div>
+        </div>
+        <div class="row">
+          <div style="flex:1"><div class="label">Generic name</div><input class="input" id="invGeneric" placeholder="Paracetamol"/></div>
+          <div style="flex:1"><div class="label">Brand name</div><input class="input" id="invBrand" placeholder="Napa"/></div>
+        </div>
+        <div class="row">
+          <div style="flex:1"><div class="label">Price (BDT)</div><input class="input" id="invPrice" type="number" min="0" step="0.01" value="0"/></div>
+          <div style="flex:1"><div class="label">Unit</div><input class="input" id="invUnit" placeholder="tablet"/></div>
+          <div style="flex:1"><div class="label">Quantity in stock</div><input class="input" id="invQty" type="number" min="0" value="0"/></div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn btn--primary" id="invAddBtn" type="button">Add drug</button>
+          <button class="btn btn--ghost hidden" id="invCancelEditBtn" type="button">Cancel edit</button>
+        </div>
+      </div>
+      <div id="invList" style="margin-top:12px"></div>
     `;
+
+    let editingDrugId = null;
+
+    const fillInvForm = (d) => {
+      document.getElementById("invName").value = d?.drugName || "";
+      document.getElementById("invGeneric").value = d?.genericName || "";
+      document.getElementById("invBrand").value = d?.brandName || "";
+      document.getElementById("invCategory").value = d?.category || DRUG_CATEGORIES[0];
+      document.getElementById("invPrice").value = d?.pricePerUnitBDT ?? 0;
+      document.getElementById("invUnit").value = d?.unit || "";
+      document.getElementById("invQty").value = d?.quantityAvailable ?? 0;
+    };
+
+    const clearInvForm = () => {
+      editingDrugId = null;
+      fillInvForm(null);
+      document.getElementById("invAddBtn").textContent = "Add drug";
+      document.getElementById("invCancelEditBtn").classList.add("hidden");
+    };
+
+    document.getElementById("invCancelEditBtn").onclick = clearInvForm;
+
+    const loadInventory = async () => {
+      const listEl = document.getElementById("invList");
+      const inv = await safeApi(() => apiFetch("/drugs/mine"));
+      if (!inv) return;
+      const drugs = inv.drugs || [];
+      listEl.innerHTML = drugs.length === 0
+        ? `<div class="help">No drugs in your inventory yet. Add your first medicine above.</div>`
+        : drugs
+            .map((d) => {
+              const stock = d.quantityAvailable > 0
+                ? `<span class="pill" style="border-color:#bbf7d0;color:#166534">In stock (${d.quantityAvailable})</span>`
+                : `<span class="pill" style="border-color:#fecaca;color:#991b1b">Out of stock</span>`;
+              return `
+                <div class="card" style="margin-top:10px" data-invrow="${d._id}">
+                  <div class="row" style="justify-content:space-between">
+                    <div><b>${escapeHtml(d.drugName)}</b> ${stock}</div>
+                    <div class="row" style="gap:8px">
+                      <span class="pill">${formatBDT(d.pricePerUnitBDT)} / ${escapeHtml(d.unit || "unit")}</span>
+                      <button class="btn btn--ghost" data-editinv="${d._id}" type="button">Edit</button>
+                      <button class="btn btn--ghost" data-delinv="${d._id}" type="button">Delete</button>
+                    </div>
+                  </div>
+                  <div class="help">${escapeHtml(d.category || "")} • Generic: ${escapeHtml(d.genericName || "-")} • Brand: ${escapeHtml(d.brandName || "-")}</div>
+                </div>`;
+            })
+            .join("");
+      listEl.querySelectorAll("[data-delinv]").forEach((b) => {
+        b.onclick = async () => {
+          const id = b.getAttribute("data-delinv");
+          const rr = await safeApi(() => apiFetch(`/drugs/${id}`, { method: "DELETE" }));
+          if (rr?.ok) {
+            toast("Drug removed");
+            if (editingDrugId === id) clearInvForm();
+            loadInventory();
+          }
+        };
+      });
+      listEl.querySelectorAll("[data-editinv]").forEach((b) => {
+        b.onclick = () => {
+          const id = b.getAttribute("data-editinv");
+          const drug = drugs.find((x) => String(x._id) === String(id));
+          if (!drug) return;
+          editingDrugId = id;
+          fillInvForm(drug);
+          document.getElementById("invAddBtn").textContent = "Save changes";
+          document.getElementById("invCancelEditBtn").classList.remove("hidden");
+          document.getElementById("invName").focus();
+        };
+      });
+    };
+
+    document.getElementById("invAddBtn").onclick = async () => {
+      const body = {
+        drugName: document.getElementById("invName").value.trim(),
+        genericName: document.getElementById("invGeneric").value.trim(),
+        brandName: document.getElementById("invBrand").value.trim(),
+        category: document.getElementById("invCategory").value,
+        pricePerUnitBDT: Number(document.getElementById("invPrice").value),
+        unit: document.getElementById("invUnit").value.trim() || "unit",
+        quantityAvailable: Number(document.getElementById("invQty").value)
+      };
+      if (!body.drugName) return toast("Enter a drug name");
+      if (!Number.isFinite(body.pricePerUnitBDT) || body.pricePerUnitBDT < 0) return toast("Enter a valid price");
+      const rr = await safeApi(() =>
+        editingDrugId
+          ? apiFetch(`/drugs/${editingDrugId}`, { method: "PATCH", body })
+          : apiFetch("/drugs", { method: "POST", body })
+      );
+      if (rr?.drug) {
+        toast(editingDrugId ? "Drug updated" : "Drug added");
+        clearInvForm();
+        loadInventory();
+      }
+    };
+
+    loadInventory();
   };
 
   loadPartnerBox();
@@ -1886,6 +2290,369 @@ function bindPet() {
       load();
     }
   };
+}
+
+function renderHealthCardHtml(card, { showQr = false, shareUrl = "" } = {}) {
+  const cond = (card.knownConditions || []).join(", ") || "—";
+  const allergy = (card.allergies || []).join(", ") || "—";
+  const qr =
+    showQr && shareUrl
+      ? `<img src="https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
+          shareUrl
+        )}" alt="QR" width="160" height="160" style="border-radius:8px"/>` 
+      : "";
+  return `
+    <div class="health-card-inner">
+      <div class="row" style="justify-content:space-between;align-items:flex-start">
+        <div>
+          <div style="font-size:1.25rem;font-weight:800;color:var(--primary)">🩺 Emergency Health Card</div>
+          <div style="font-size:1.1rem;font-weight:700;margin-top:6px">${escapeHtml(card.fullName || "")}</div>
+          <div class="help">${escapeHtml(card.district || "")} • ${escapeHtml(String(card.age || ""))} • ${escapeHtml(card.gender || "")}</div>
+        </div>
+        ${qr}
+      </div>
+      <div class="row" style="margin-top:12px;gap:12px;flex-wrap:wrap">
+        <div class="pill" style="font-size:1rem"><b>Blood:</b> ${escapeHtml(card.bloodGroup || "—")}</div>
+      </div>
+      <div style="margin-top:10px"><b>Allergies:</b> ${escapeHtml(allergy)}</div>
+      <div style="margin-top:6px"><b>Conditions:</b> ${escapeHtml(cond)}</div>
+      <div style="margin-top:10px;padding:10px;background:#fef2f2;border-radius:10px;border:1px solid #fecaca">
+        <b>Emergency contact:</b> ${escapeHtml(card.emergencyContactName || "—")} — ${escapeHtml(card.emergencyContactPhone || "—")}
+      </div>
+      <div class="help" style="margin-top:10px">Call <b>999</b> for national emergency • <b>16000</b> DGDA hotline</div>
+    </div>`;
+}
+
+function bindSafety() {
+  const medicines = [];
+
+  const renderChips = () => {
+    const el = document.getElementById("medChips");
+    el.innerHTML = medicines.length
+      ? medicines
+          .map(
+            (m, i) =>
+              `<span class="pill" style="display:inline-flex;align-items:center;gap:6px">${escapeHtml(m)} <button type="button" data-rmmed="${i}" class="btn btn--ghost" style="padding:2px 6px">×</button></span>`
+          )
+          .join("")
+      : `<span class="help">No medicines added yet.</span>`;
+    el.querySelectorAll("[data-rmmed]").forEach((b) => {
+      b.onclick = () => {
+        medicines.splice(Number(b.getAttribute("data-rmmed")), 1);
+        renderChips();
+      };
+    });
+  };
+
+  document.getElementById("medAddBtn").onclick = () => {
+    const v = document.getElementById("medInput").value.trim();
+    if (!v) return;
+    medicines.push(v);
+    document.getElementById("medInput").value = "";
+    renderChips();
+  };
+  document.getElementById("medInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") document.getElementById("medAddBtn").click();
+  });
+  renderChips();
+
+  document.getElementById("medCheckBtn").onclick = async () => {
+    if (medicines.length < 2) return toast("Add at least 2 medicines");
+    const spin = document.getElementById("medCheckSpin");
+    const out = document.getElementById("medCheckOut");
+    spin.classList.remove("hidden");
+    out.textContent = "";
+    const r = await safeApi(() =>
+      apiFetch("/safety/interactions", { method: "POST", body: { medicines, useProfileContext: true } })
+    );
+    spin.classList.add("hidden");
+    if (r?.text) out.textContent = r.text;
+  };
+
+  const loadHealthCard = async () => {
+    const r = await safeApi(() => apiFetch("/safety/health-card"));
+    if (!r?.healthCard) return;
+    const hc = r.healthCard;
+    const preview = document.getElementById("hcPreview");
+    const shareBox = document.getElementById("hcShareBox");
+    const shareBtn = document.getElementById("hcShareBtn");
+    const disableBtn = document.getElementById("hcDisableShareBtn");
+
+    preview.innerHTML = renderHealthCardHtml(
+      {
+        fullName: state.user?.fullName,
+        district: state.user?.district,
+        age: state.user?.age,
+        gender: state.user?.gender,
+        bloodGroup: hc.bloodGroup,
+        allergies: hc.allergies,
+        knownConditions: hc.knownConditions,
+        emergencyContactName: hc.emergencyContactName,
+        emergencyContactPhone: hc.emergencyContactPhone
+      },
+      { showQr: hc.enabled, shareUrl: hc.shareUrl }
+    );
+
+    if (hc.enabled && hc.shareUrl) {
+      shareBox.innerHTML = `
+        <div class="label">Share link (show QR to hospital staff)</div>
+        <input class="input" readonly value="${escapeHtml(hc.shareUrl)}" id="hcShareUrl"/>
+        <div class="row" style="margin-top:8px">
+          <button class="btn btn--ghost" id="hcCopyBtn" type="button">Copy link</button>
+          <button class="btn btn--ghost" id="hcPrintBtn" type="button">Print card</button>
+        </div>`;
+      document.getElementById("hcCopyBtn").onclick = () => {
+        navigator.clipboard.writeText(hc.shareUrl).then(() => toast("Link copied"));
+      };
+      document.getElementById("hcPrintBtn").onclick = () => window.print();
+      shareBtn.classList.add("hidden");
+      disableBtn.classList.remove("hidden");
+    } else {
+      shareBox.innerHTML = `<div class="help">Enable sharing to generate a QR code link for emergencies.</div>`;
+      shareBtn.classList.remove("hidden");
+      disableBtn.classList.add("hidden");
+    }
+  };
+
+  const saveHealthCard = async () => {
+    const body = {
+      bloodGroup: document.getElementById("hcBlood").value.trim(),
+      emergencyContactName: document.getElementById("hcEmName").value.trim(),
+      emergencyContactPhone: document.getElementById("hcEmPhone").value.trim(),
+      allergies: document.getElementById("hcAllergies").value.trim(),
+      knownConditions: document.getElementById("hcConditions").value.trim()
+    };
+    const r = await safeApi(() => apiFetch("/safety/health-card", { method: "PATCH", body }));
+    if (r?.ok) {
+      toast("Health card saved");
+      await refreshAuth();
+      loadHealthCard();
+      return true;
+    }
+    return false;
+  };
+
+  document.getElementById("hcSaveBtn").onclick = saveHealthCard;
+
+  document.getElementById("hcShareBtn").onclick = async () => {
+    await saveHealthCard();
+    const r = await safeApi(() => apiFetch("/safety/health-card/share", { method: "POST", body: {} }));
+    if (r?.shareUrl) {
+      toast("Share link enabled");
+      loadHealthCard();
+    }
+  };
+
+  document.getElementById("hcDisableShareBtn").onclick = async () => {
+    const r = await safeApi(() => apiFetch("/safety/health-card/share/disable", { method: "POST", body: {} }));
+    if (r) {
+      toast("Sharing disabled");
+      loadHealthCard();
+    }
+  };
+
+  loadHealthCard();
+}
+
+function bindMyHealth() {
+  const box = document.getElementById("myDonorStatus");
+  if (!box) return;
+  safeApi(() => apiFetch("/blood-donors/me")).then((r) => {
+    if (!r) return;
+    if (r.listing) {
+      const d = r.listing;
+      box.innerHTML = `
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div>
+            <b>Blood donor:</b> you are listed as <span class="pill">${escapeHtml(d.bloodGroup)}</span>
+            in ${escapeHtml(d.district)} — ${d.available ? "Available" : "Unavailable"}
+          </div>
+          <button class="btn btn--ghost" data-go="/blood?tab=register" type="button">Edit</button>
+        </div>`;
+    } else {
+      box.innerHTML = `
+        <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+          <div>
+            <b>Become a blood donor</b>
+            <p class="help" style="margin:6px 0 0">One registration helps families in emergencies across Bangladesh.</p>
+          </div>
+          <button class="btn btn--primary" data-go="/blood?tab=register" type="button">${t("register_as_donor")}</button>
+        </div>`;
+    }
+    document.querySelectorAll("#myDonorStatus [data-go]").forEach((b) => {
+      b.onclick = () => navTo(b.getAttribute("data-go"));
+    });
+  });
+}
+
+function bindBlood() {
+  const groups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+
+  const showBdTab = (tab) => {
+    document.getElementById("bdPanelFind")?.classList.toggle("hidden", tab !== "find");
+    document.getElementById("bdPanelRegister")?.classList.toggle("hidden", tab !== "register");
+    document.getElementById("bdTabFind")?.classList.toggle("btn--primary", tab === "find");
+    document.getElementById("bdTabFind")?.classList.toggle("btn--ghost", tab !== "find");
+    document.getElementById("bdTabRegister")?.classList.toggle("btn--primary", tab === "register");
+    document.getElementById("bdTabRegister")?.classList.toggle("btn--ghost", tab !== "register");
+  };
+  document.getElementById("bdTabFind")?.addEventListener("click", () => showBdTab("find"));
+  document.getElementById("bdTabRegister")?.addEventListener("click", () => {
+    showBdTab("register");
+    loadMyListing();
+  });
+  if (route().query.tab === "register") {
+    showBdTab("register");
+  }
+
+  const renderDonors = (r) => {
+    const el = document.getElementById("bdResults");
+    const compatEl = document.getElementById("bdCompat");
+    if (!r) return;
+    if (r.compatibility?.canReceiveFrom?.length) {
+      compatEl.innerHTML = `<b>Patient needs ${escapeHtml(document.getElementById("bdNeedGroup").value)}:</b> showing donors with groups ${(r.donorGroupsSearched || r.compatibility.canReceiveFrom).map((g) => `<span class="pill">${g}</span>`).join(" ")}`;
+    }
+    const donors = r.donors || [];
+    el.innerHTML =
+      donors.length === 0
+        ? `<div class="help">No donors listed yet for this search. Try another district or register below to help others.</div>`
+        : donors
+            .map((d) => {
+              const avail = d.available
+                ? `<span class="pill" style="border-color:#bbf7d0;color:#166534">Available</span>`
+                : `<span class="pill" style="border-color:#fecaca;color:#991b1b">Unavailable</span>`;
+              return `
+                <div class="card" style="margin-top:10px">
+                  <div class="row" style="justify-content:space-between">
+                    <div><b>${escapeHtml(d.fullName)}</b> <span class="pill">${escapeHtml(d.bloodGroup)}</span> ${avail}</div>
+                  </div>
+                  <div class="help">${escapeHtml(d.district)}${d.area ? " • " + escapeHtml(d.area) : ""}</div>
+                  <div class="row" style="margin-top:8px">
+                    <a class="btn btn--primary" href="tel:${escapeHtml(d.phone)}">Call ${escapeHtml(d.phone)}</a>
+                  </div>
+                  ${d.notes ? `<div class="help">${escapeHtml(d.notes)}</div>` : ""}
+                </div>`;
+            })
+            .join("");
+  };
+
+  document.getElementById("bdSearchBtn").onclick = async () => {
+    const bloodGroup = document.getElementById("bdNeedGroup").value;
+    const district = document.getElementById("bdNeedDistrict").value;
+    const r = await safeApi(() =>
+      apiFetch(`/blood-donors/search?bloodGroup=${encodeURIComponent(bloodGroup)}&district=${encodeURIComponent(district)}`)
+    );
+    renderDonors(r);
+  };
+
+  document.getElementById("bdAiBtn").onclick = async () => {
+    const spin = document.getElementById("bdAiSpin");
+    const out = document.getElementById("bdAiOut");
+    spin.classList.remove("hidden");
+    out.textContent = "";
+    const r = await safeApi(() =>
+      apiFetch("/blood-donors/ai/urgent-guide", {
+        method: "POST",
+        body: {
+          bloodGroup: document.getElementById("bdAiGroup").value,
+          district: document.getElementById("bdAiDistrict").value,
+          patientAge: document.getElementById("bdAiAge").value.trim(),
+          unitsNeeded: document.getElementById("bdAiUnits").value.trim()
+        }
+      })
+    );
+    spin.classList.add("hidden");
+    if (r?.text) {
+      out.textContent = r.text;
+      if (r.donors?.length) renderDonors({ donors: r.donors, compatibility: r.compatibility });
+    }
+  };
+
+  const loadMyListing = async () => {
+    const box = document.getElementById("bdMyListing");
+    const r = await safeApi(() => apiFetch("/blood-donors/me"));
+    const u = state.user || {};
+    if (!r) return;
+
+    if (r.listing) {
+      const d = r.listing;
+      box.innerHTML = `
+        <div class="row" style="justify-content:space-between">
+          <div><b>Your listing:</b> ${escapeHtml(d.bloodGroup)} • ${escapeHtml(d.district)} ${d.available ? "• Available" : "• Unavailable"}</div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn btn--ghost" id="bdToggleBtn" type="button">${d.available ? "Mark unavailable" : "Mark available"}</button>
+          <button class="btn btn--ghost" id="bdRemoveBtn" type="button">Remove listing</button>
+        </div>
+        <p class="help">Update details below and save again to change phone or area.</p>`;
+      document.getElementById("bdToggleBtn").onclick = async () => {
+        const rr = await safeApi(() =>
+          apiFetch("/blood-donors/availability", { method: "PATCH", body: { available: !d.available } })
+        );
+        if (rr?.listing) {
+          toast("Updated");
+          loadMyListing();
+        }
+      };
+      document.getElementById("bdRemoveBtn").onclick = async () => {
+        const rr = await safeApi(() => apiFetch("/blood-donors/me", { method: "DELETE" }));
+        if (rr?.ok) {
+          toast("Listing removed");
+          loadMyListing();
+        }
+      };
+    }
+
+    box.innerHTML += `
+      <div class="row" style="margin-top:10px">
+        <div style="flex:1"><div class="label">Your blood group</div>
+          <select id="bdRegGroup">${groups.map((g) => `<option value="${g}" ${r.listing?.bloodGroup === g ? "selected" : ""}>${g}</option>`).join("")}</select>
+        </div>
+        <div style="flex:1"><div class="label">${t("district")}</div>
+          <select id="bdRegDistrict">${districtOptions(r.listing?.district || u.district || "Dhaka")}</select>
+        </div>
+      </div>
+      <div class="row">
+        <div style="flex:1"><div class="label">Contact phone</div><input class="input" id="bdRegPhone" value="${escapeHtml(r.listing?.phone || u.phone || "")}"/></div>
+        <div style="flex:1"><div class="label">Area (optional)</div><input class="input" id="bdRegArea" value="${escapeHtml(r.listing?.area || "")}" placeholder="Dhanmondi, Mirpur..."/></div>
+      </div>
+      <div class="label">Notes (optional)</div>
+      <input class="input" id="bdRegNotes" value="${escapeHtml(r.listing?.notes || "")}" placeholder="Available evenings, last donated 3 months ago"/>
+      <div class="row" style="margin-top:12px"><button class="btn btn--primary" id="bdRegBtn" type="button">${r.listing ? "Update listing" : "Register as donor"}</button></div>`;
+
+    document.getElementById("bdRegBtn").onclick = async () => {
+      const body = {
+        bloodGroup: document.getElementById("bdRegGroup").value,
+        district: document.getElementById("bdRegDistrict").value,
+        phone: document.getElementById("bdRegPhone").value.trim(),
+        area: document.getElementById("bdRegArea").value.trim(),
+        notes: document.getElementById("bdRegNotes").value.trim(),
+        available: true
+      };
+      if (!body.phone) return toast("Phone required");
+      const rr = await safeApi(() => apiFetch("/blood-donors/register", { method: "POST", body }));
+      if (rr?.listing) {
+        toast("Donor listing saved — thank you!");
+        loadMyListing();
+      }
+    };
+  };
+
+  loadMyListing();
+  if (route().query.tab !== "register") document.getElementById("bdSearchBtn")?.click();
+}
+
+async function bindEmergencyCardPublic(token) {
+  const wrap = document.getElementById("publicCardWrap");
+  try {
+    const r = await apiFetch(`/public/health-card/${encodeURIComponent(token)}`);
+    const c = r.card;
+    const origin = location.origin;
+    const shareUrl = `${origin}/#/emergency-card/${token}`;
+    wrap.innerHTML = renderHealthCardHtml(c, { showQr: true, shareUrl });
+  } catch (e) {
+    wrap.innerHTML = `<div class="help">This emergency card is unavailable or sharing was disabled.</div>`;
+  }
 }
 
 function bindNutrition() {
@@ -2320,6 +3087,8 @@ function syncAuthUi() {
   elAuthBtn.textContent = state.user ? t("logout", "Logout") : t("login", "Login");
   elAdminNav.classList.toggle("hidden", !isAdmin());
   if (elDoctorNav) elDoctorNav.classList.toggle("hidden", !isDoctor());
+  const myNav = document.getElementById("myHealthNav");
+  if (myNav) myNav.classList.toggle("hidden", !isIndividualUser());
 }
 
 async function boot() {

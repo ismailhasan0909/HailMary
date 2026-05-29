@@ -18,7 +18,18 @@ router.get("/me", async (req, res) => {
 
 router.patch("/me", async (req, res, next) => {
   try {
-    const allowed = ["fullName", "phone", "district", "age", "gender", "bloodGroup", "knownConditions", "allergies"];
+    const allowed = [
+      "fullName",
+      "phone",
+      "district",
+      "age",
+      "gender",
+      "bloodGroup",
+      "knownConditions",
+      "allergies",
+      "emergencyContactName",
+      "emergencyContactPhone"
+    ];
     const patch = {};
     for (const k of allowed) {
       if (req.body?.[k] !== undefined) patch[k] = req.body[k];

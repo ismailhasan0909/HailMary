@@ -34,7 +34,10 @@ function publicUser(u) {
     profilePhotoFileId: u.profilePhotoFileId,
     bloodGroup: u.bloodGroup,
     knownConditions: u.knownConditions,
-    allergies: u.allergies
+    allergies: u.allergies,
+    emergencyContactName: u.emergencyContactName || "",
+    emergencyContactPhone: u.emergencyContactPhone || "",
+    healthCardEnabled: Boolean(u.healthCardEnabled)
   };
 }
 

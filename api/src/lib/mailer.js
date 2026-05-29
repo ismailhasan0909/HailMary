@@ -19,5 +19,17 @@ async function sendMail({ to, subject, text }) {
   await transport.sendMail({ from, to, subject, text });
 }
 
-module.exports = { sendMail };
+/** Sends email when SMTP is configured; otherwise no-ops (for optional notifications). */
+async function sendMailOptional({ to, subject, text }) {
+  try {
+    await sendMail({ to, subject, text });
+    return { sent: true };
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn("Email not sent:", err.message);
+    return { sent: false, reason: err.message };
+  }
+}
+
+module.exports = { sendMail, sendMailOptional };
 

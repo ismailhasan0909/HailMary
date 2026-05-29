@@ -190,6 +190,19 @@ textarea{min-height:110px;resize:vertical}
 .footer__links{display:flex;gap:12px;flex-wrap:wrap;color:var(--muted);font-weight:700}
 .footer__small{max-width:var(--max);margin:10px auto 0;color:var(--muted);font-size:12px}
 
+.health-card-preview{
+  background:linear-gradient(135deg,#f0fdf4 0%,#fff 55%);
+  border:2px solid var(--primary);
+  border-radius:16px;
+  padding:16px;
+}
+.health-card-inner{line-height:1.5}
+
+@media print{
+  .topbar,.footer,.nav,#offlineBanner{display:none!important}
+  .health-card-preview{break-inside:avoid;border:2px solid #000}
+}
+
 @media (min-width: 900px){
   .nav{display:flex}
   .topbar__actions{margin-left:0}

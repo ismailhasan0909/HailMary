@@ -8,9 +8,13 @@
   },
   "scripts": {
     "dev": "node server.js",
+    "dev:local": "node scripts/dev-local.js",
     "start": "node server.js",
     "seed": "node scripts/seed.js",
     "seed:pets": "node scripts/seed_pets.js"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^10.1.4"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
